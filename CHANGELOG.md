@@ -1,7 +1,9 @@
 ## 2.0.1
-* Sync the internal plural-rule engine with iLib's `PluralUtils.js` (post-v15.0.0),
-  picking up its rule-evaluation fixes. `ILibDurationFmt` plural selection may differ
-  for fractional values (e.g. values below 1 in es/fr/it/pt now select `many`).
+* Sync the internal plural-rule engine with iLib's `PluralUtils.js` (post-v15.0.0,
+  incl. iLib PR #516). Plural categories for fractional and large values now follow CLDR
+  (e.g. fr 1.5 → `one`, es 0.5 → `other`); `ILibDurationFmt` output is unchanged.
+* Fix pt-PT plural rules being merged with pt's: plural rules are now read from the most
+  specific locale file, as in iLib.
 
 ## 2.0.0
 * The 2.0.0 pure-Dart rewrite of flutter_ilib.

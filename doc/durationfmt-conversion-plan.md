@@ -60,7 +60,7 @@ format(components)   // components is an ILibDateOptions
 ```
 lib/
 ├── ilib_durationfmt.dart      ← formatter + options
-├── internal/plural_utils.dart  ← CLDR plural-rule evaluation (getPluralCategory)
+├── internal/plural_utils.dart  ← CLDR plural-rule evaluation (matchesPluralCategory)
 ├── ilib_datefmt.dart          ← reused for clock-style time rendering
 ├── ilib_scriptinfo.dart       ← script direction lookup
 ├── ilib_localeinfo.dart       ← script/clock/digits defaults
@@ -92,10 +92,11 @@ Latin, Greek, or Cyrillic. Same check applied in the constructor.
 ### Step 2: Plural-choice engine (`_formatChoice` + `internal/plural_utils.dart`)
 
 Plural-rule evaluation lives in `lib/internal/plural_utils.dart` (stateless:
-`getPluralCategory`/`loadPlurals` plus the const `fncs` rule primitives). The
-formatter loads its rules with `loadPlurals(locale)` and calls
-`getPluralCategory(rules, n)`; the template-choice logic (`_formatChoice`) stays
-in `ilib_durationfmt.dart`.
+`matchesPluralCategory`/`getPluralCategory`/`loadPlurals` plus the const `fncs`
+rule primitives). The formatter loads its rules with `loadPlurals(locale)`; the
+template-choice logic (`_formatChoice` + `_testChoice`) stays in
+`ilib_durationfmt.dart` and calls `matchesPluralCategory(rules, limit, n)` per
+plural-class limit.
 
 Duration templates are choice strings: `"limit1#string1|limit2#string2|..."`.
 - `|` splits choices; the first `#` splits `limit` from `string`.
@@ -103,36 +104,54 @@ Duration templates are choice strings: `"limit1#string1|limit2#string2|..."`.
   name (`one`/`two`/`few`/`many`/`other`), or empty (catch-all default).
 - `{num}` in the selected string is replaced with the (digit-mapped) number.
 
-Selection order in `_formatChoice`:
-1. exact numeric match → win immediately
-2. numeric range match → win immediately
-3. CLDR plural class match → remembered as candidate
-4. empty/`other` limit → remembered as default
-Result = plural-class match if any, else default.
+Selection in `_formatChoice` mirrors the non-Intl path of JS
+`IStringFmt.formatChoice`: the limits are tested **in template order** by
+`_testChoice` (port of JS `IStringFmt._testChoice`) and the **first applicable
+limit wins**; an empty limit is the default when none applies. `_testChoice`
+handles `<=`/`>=`/`<`/`>` bounds, a CLDR class (`zero`…`many` →
+`matchesPluralCategory`, i.e. `getValue(ruleset[limit], operands)`), `other`
+(always true), a range `2-4`, or an exact integer.
 
-`getPluralCategory(rules, n)` evaluates `ilib.data.plurals` for the locale
+Plural classes are never collapsed to a single category first: the template's
+own limit order decides, as in JS. The bundled data keys classes
+alphabetically (`many` before `one`), so `getPluralCategory(rules, n)` (a
+convenience, not used by the formatter) tests the classes in CLDR order `zero,
+one, two, few, many` rather than JSON key order; if two rules ever overlap, the
+earlier CLDR class wins, matching a `one#…|many#…|#…` template.
+
+The rules come from `ilib.data.plurals` for the locale
 (loaded via `loadPlurals(locale)`, which falls back to the built-in English
-`pluralsDefault`). `lib/internal/plural_utils.dart` is a 1:1 port of upstream
+`pluralsDefault`). `loadPlurals` reads the **most specific locale file** that has
+plural rules (`ILibLoader.getMostSpecificLocaleValue`), not the deep-merged
+locale data, as JS `_testChoice` reads `plurals_{lang}_{region} ||
+plurals_{lang}`: deep-merging rule trees would give pt-PT's `one` both pt's
+`eq: i = 0..1` and its own `and: i = 1, v = 0`, and the first key would win.
+pt-PT is currently the only bundled region file with its own rules. `lib/internal/plural_utils.dart` is a 1:1 port of upstream
 `js/lib/PluralUtils.js` (iLib `development`, post-v15.0.0 — the module extracted
-from IString.js together with its rule-evaluation fixes); `PluralFncs` (the
-`fncs` instance) mirrors `PluralUtils._fncs` (JS `is` → `isOp`):
+from IString.js together with its rule-evaluation fixes — plus the fallback-path
+CLDR fixes of iLib PR #516); `PluralFncs` (the `fncs` instance) mirrors
+`PluralUtils._fncs` (JS `is` → `isOp`):
 - `calculateNumberDigits` computes the CLDR operands `n, i, v, f, w, t, c, e` on
-  the absolute value; `c`/`e` are the **signed** base-10 exponent (`0.5` → `-1`),
-  used by `es`/`fr`/`it`/`pt`/`pt-PT`. `w`/`t` equal `v`/`f` (a number carries no
-  trailing zeros).
-- each non-`other` class rule is evaluated via `getValue`; the first truthy class
-  wins, else `other`.
+  the absolute value. `c`/`e` are the CLDR **compact** decimal exponent (`1.2c6`
+  for "1.2M"), so they are always 0 for a plain number. A decimal printed in
+  exponential notation (`1.5e-9`) is first expanded by `expandExponential`
+  (→ `0.0000000015`, so `i = 0`, `v = 10`). `w`/`t` equal `v`/`f` (a number
+  carries no trailing zeros).
+- a class rule is evaluated via `getValue` and tested for JS truthiness; a class
+  with no rule never matches.
 - `matchRangeContinuous`: nested `[lo, hi]` entries are ranges; top-level numbers
-  are a set, except exactly two numbers (`[2,4]`) form the range `lo..hi`.
+  are a set, except exactly two numbers (`[2,4]`) form the range `lo..hi`. A CLDR
+  range `a..b` is a set of **integers**, so a fractional value never matches it;
+  only `within` (CLDR's continuous range) passes `continuous: true`.
+- `eq` with a string operand and a list rhs tests the **named operand** (e.g.
+  `{"eq":["i",[0,1]]}` checks `i` ∈ 0..1, so fr 1.5 is `one`).
 
-The port intentionally keeps the JS fallback evaluator's quirks so results match
-upstream (verified by running `PluralUtils.js` in node):
-- `eq` with a string operand and a list rhs tests **`n`**, not the named operand
-  (e.g. `{"eq":["i",[0,1]]}` checks `n` ∈ 0..1).
+Remaining known differences of the JS fallback evaluator (kept for parity):
 - `neq` with a string operand and a list rhs reads only its first two values as a
   range (`["n",[2,4,6]]` → `n` ∉ 2..4), asymmetric with `eq`.
-- `es`/`fr`/`it`/`pt`: a value in (0, 1) has `e < 0`, so `neq(e, [0,5])` makes it
-  `many`.
+- A two-value list (`[2,4]`) is always read as a range, so a CLDR two-value *set*
+  (e.g. gd `n = 2,12`) is mis-evaluated; fixing it needs the data regenerated
+  (upstream `genplurals.js` follow-up, not yet synced).
 
 These only affect fractional or non-bundled shapes; durations use integers.
 Upstream tests are ported 1:1 in `test/internal/plural_utils_test.dart`; the

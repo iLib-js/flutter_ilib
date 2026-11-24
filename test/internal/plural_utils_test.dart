@@ -1,4 +1,5 @@
-// 1:1 port of iLib js/test/root/testpluralutils.js (development, post-v15.0.0).
+// 1:1 port of iLib js/test/root/testpluralutils.js (development, post-v15.0.0,
+// plus iLib PR #516).
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -34,13 +35,60 @@ final Map<String, dynamic> pluralsBr = _j('''
     {"neq": [{"mod": ["n", 100]}, [12, 72, 92]]}]}
 }''') as Map<String, dynamic>;
 
+// CLDR "many" for fr/es/it/pt/ca uses the compact exponent operand e
+const String _pluralsManyCompact = '''
+{"or": [
+  {"and": [{"eq": ["e", 0]}, {"neq": ["i", 0]},
+    {"eq": [{"mod": ["i", 1000000]}, 0]}, {"eq": ["v", 0]}]},
+  {"neq": ["e", [0, 5]]}]}''';
+
+// French: one is "i = 0,1", a range tested against the i operand
+final Map<String, dynamic> pluralsFr = _j('''
+{
+  "many": $_pluralsManyCompact,
+  "one": {"eq": ["i", [0, 1]]}
+}''') as Map<String, dynamic>;
+
+final Map<String, dynamic> pluralsEs = _j('''
+{
+  "many": $_pluralsManyCompact,
+  "one": {"eq": ["n", 1]}
+}''') as Map<String, dynamic>;
+
+// Akan: one is "n = 0..1", an integer-only range
+final Map<String, dynamic> pluralsAk = _j('''
+{
+  "one": {"eq": ["n", [0, 1]]}
+}''') as Map<String, dynamic>;
+
+// Arabic: ranges applied to n % 100
+final Map<String, dynamic> pluralsAr = _j('''
+{
+  "few": {"eq": [{"mod": ["n", 100]}, [3, 10]]},
+  "many": {"eq": [{"mod": ["n", 100]}, [11, 99]]},
+  "one": {"eq": ["n", 1]},
+  "two": {"eq": ["n", 2]},
+  "zero": {"eq": ["n", 0]}
+}''') as Map<String, dynamic>;
+
+// Lithuanian: ranges in both eq and neq
+final Map<String, dynamic> pluralsLt = _j('''
+{
+  "few": {"and": [{"eq": [{"mod": ["n", 10]}, [2, 9]]},
+    {"neq": [{"mod": ["n", 100]}, [11, 19]]}]},
+  "many": {"neq": ["f", 0]},
+  "one": {"and": [{"eq": [{"mod": ["n", 10]}, 1]},
+    {"neq": [{"mod": ["n", 100]}, [11, 19]]}]}
+}''') as Map<String, dynamic>;
+
 /// Return the CLDR plural category of a number for the given ruleset.
+///
+/// JS tests the rule result for truthiness (`ruleset[cat] && fn.getValue(...)`),
+/// which [matchesPluralCategory] does.
 String categorize(Map<String, dynamic> ruleset, num number) {
-  final Map<String, num> ops = fncs.calculateNumberDigits(number);
   const List<String> categories = <String>['zero', 'one', 'two', 'few', 'many'];
   for (final String cat in categories) {
-    final dynamic rule = ruleset[cat];
-    if (rule != null && fncs.getValue(rule, ops) == true) {
+    if (ruleset[cat] != null && matchesPluralCategory(ruleset, cat, number)) {
       return cat;
     }
   }
@@ -140,25 +188,62 @@ void main() {
       expect(ops['v'], 1);
       expect(ops['f'], 5);
     });
-    test('testCalculateNumberDigitsSmallExponentSingleDigit', () {
-      // 1e-7 -> exponent is -7
-      final Map<String, num> ops = fncs.calculateNumberDigits(1e-7);
-      expect(ops['c'], -7);
-      expect(ops['e'], -7);
+    test('testCalculateNumberDigitsCompactExponentZeroForDecimal', () {
+      // c/e are the CLDR compact decimal exponent, not the magnitude exponent,
+      // so a plain decimal below 1 still has c = e = 0
+      final Map<String, num> ops = fncs.calculateNumberDigits(0.5);
+      expect(ops['c'], 0);
+      expect(ops['e'], 0);
+      final Map<String, num> ops2 = fncs.calculateNumberDigits(1e-7);
+      expect(ops2['c'], 0);
+      expect(ops2['e'], 0);
     });
-    test('testCalculateNumberDigitsSmallExponentMultiDigit', () {
-      // regression: multi-digit exponent must be read in full, not just its first digit
-      final Map<String, num> ops = fncs.calculateNumberDigits(1e-21);
-      expect(ops['c'], -21);
-      expect(ops['e'], -21);
+    test('testCalculateNumberDigitsCompactExponentZeroForLargeInteger', () {
+      final Map<String, num> ops = fncs.calculateNumberDigits(1500000);
+      expect(ops['c'], 0);
+      expect(ops['e'], 0);
+      final Map<String, num> ops2 = fncs.calculateNumberDigits(1e21);
+      expect(ops2['c'], 0);
+      expect(ops2['e'], 0);
     });
-    test('testCalculateNumberDigitsLargeExponent', () {
-      // regression: exponent read in full and n/i not mangled by parseInt
+    test('testCalculateNumberDigitsExponentialInteger', () {
       final Map<String, num> ops = fncs.calculateNumberDigits(1e21);
-      expect(ops['c'], 21);
-      expect(ops['e'], 21);
       expect(ops['n'], 1e21);
       expect(ops['i'], 1e21);
+      expect(ops['v'], 0);
+      expect(ops['f'], 0);
+    });
+    test('testCalculateNumberDigitsExponentialLargeWithMantissa', () {
+      // 1.5e21 prints as "1.5e+21"; the "." must not be read as a decimal point
+      final Map<String, num> ops = fncs.calculateNumberDigits(1.5e21);
+      expect(ops['n'], 1.5e21);
+      expect(ops['i'], 1.5e21);
+      expect(ops['v'], 0);
+      expect(ops['f'], 0);
+    });
+    test('testCalculateNumberDigitsExponentialSmall', () {
+      // 1e-7 prints as "1e-7"; it is 0.0000001, so i = 0 and v = 7
+      final Map<String, num> ops = fncs.calculateNumberDigits(1e-7);
+      expect(ops['n'], 1e-7);
+      expect(ops['i'], 0);
+      expect(ops['v'], 7);
+      expect(ops['w'], 7);
+      expect(ops['f'], 1);
+      expect(ops['t'], 1);
+    });
+    test('testCalculateNumberDigitsExponentialSmallMultiDigitExponent', () {
+      final Map<String, num> ops = fncs.calculateNumberDigits(1e-21);
+      expect(ops['i'], 0);
+      expect(ops['v'], 21);
+      expect(ops['f'], 1);
+    });
+    test('testCalculateNumberDigitsExponentialSmallWithMantissa', () {
+      // 1.5e-9 prints as "1.5e-9"; it is 0.0000000015
+      final Map<String, num> ops = fncs.calculateNumberDigits(1.5e-9);
+      expect(ops['i'], 0);
+      expect(ops['v'], 10);
+      expect(ops['f'], 15);
+      expect(ops['t'], 15);
     });
   });
 
@@ -289,6 +374,14 @@ void main() {
       // i mod 100 == 22, not in [12,14] -> neq is true
       expect(fncs.neq(_j('[{"mod": ["i", 100]}, [12, 14]]'), ops2), isTrue);
     });
+    test('testEqStringOperandWithRangeUsesOperand', () {
+      expect(fncs.eq(_j('["i", [0, 1]]'), fncs.calculateNumberDigits(1.5)),
+          isTrue);
+      expect(fncs.eq(_j('["i", [0, 1]]'), fncs.calculateNumberDigits(0.5)),
+          isTrue);
+      expect(!fncs.eq(_j('["i", [0, 1]]'), fncs.calculateNumberDigits(2.5)),
+          isTrue);
+    });
     test('testEqNeqSymmetryWithStringOperand', () {
       // eq and neq must stay logically opposite. With a string operand and a
       // plain-number n (not an operand object), neq now mirrors eq's
@@ -372,6 +465,72 @@ void main() {
       expect(fncs.inrange(_j('[[3, 4], 9]'), 9), isTrue);
       expect(!fncs.inrange(_j('[[3, 4], 9]'), 5), isTrue);
     });
+    test('testMatchRangeContinuousRejectsDecimal', () {
+      // CLDR ranges (a..b) denote sets of integers, so a decimal never matches
+      expect(!fncs.matchRangeContinuous(0.5, _j('[0, 1]')), isTrue);
+      expect(!fncs.matchRangeContinuous(3.5, _j('[[3, 10]]')), isTrue);
+      expect(!fncs.matchRangeContinuous(3.5, _j('[[3, 4], 9]')), isTrue);
+      expect(fncs.matchRangeContinuous(3, _j('[[3, 10]]')), isTrue);
+    });
+    test('testEqRangeRejectsDecimal', () {
+      expect(!fncs.eq(_j('["n", [0, 1]]'), fncs.calculateNumberDigits(0.5)),
+          isTrue);
+      expect(
+          !fncs.eq(_j('[{"mod": ["n", 100]}, [3, 10]]'),
+              fncs.calculateNumberDigits(3.5)),
+          isTrue);
+      expect(
+          fncs.eq(_j('[{"mod": ["n", 100]}, [3, 10]]'),
+              fncs.calculateNumberDigits(103)),
+          isTrue);
+    });
+    test('testNeqRangeRejectsDecimal', () {
+      // a decimal is not in the integer range 2..4, so "!=" holds
+      expect(fncs.neq(_j('["n", [2, 4]]'), fncs.calculateNumberDigits(2.5)),
+          isTrue);
+      expect(!fncs.neq(_j('["n", [2, 4]]'), fncs.calculateNumberDigits(3)),
+          isTrue);
+    });
+    test('testWithinIsContinuous', () {
+      // "within" is the CLDR continuous range operator, so decimals do match
+      expect(fncs.within(_j('["n", [0, 2]]'), fncs.calculateNumberDigits(0.5)),
+          isTrue);
+      expect(!fncs.within(_j('["n", [0, 2]]'), fncs.calculateNumberDigits(2.5)),
+          isTrue);
+    });
+  });
+
+  group('end-to-end rule evaluation (integer-only ranges)', () {
+    test('testAkanRules', () {
+      expect(categorize(pluralsAk, 0), 'one');
+      expect(categorize(pluralsAk, 1), 'one');
+      // CLDR ranges are integer-only, so 0.5 is not in 0..1
+      expect(categorize(pluralsAk, 0.5), 'other');
+      expect(categorize(pluralsAk, 2), 'other');
+    });
+    test('testArabicRules', () {
+      expect(categorize(pluralsAr, 3), 'few');
+      expect(categorize(pluralsAr, 103), 'few');
+      expect(categorize(pluralsAr, 11), 'many');
+      // CLDR ranges are integer-only, so a decimal n % 100 is never in them
+      expect(categorize(pluralsAr, 3.5), 'other');
+      expect(categorize(pluralsAr, 11.5), 'other');
+      expect(categorize(pluralsAr, 123.45), 'other');
+    });
+    test('testLithuanianRules', () {
+      expect(categorize(pluralsLt, 1), 'one');
+      expect(categorize(pluralsLt, 2), 'few');
+      expect(categorize(pluralsLt, 12), 'other');
+      // 2.5 % 10 is not in the integer range 2..9, and f != 0 makes it "many"
+      expect(categorize(pluralsLt, 2.5), 'many');
+      expect(categorize(pluralsLt, 3.5), 'many');
+    });
+    test('testExponentialDecimalRules', () {
+      // 1e-7 is 0.0000001: i = 0 so French "one" (i = 0,1) applies,
+      // and Arabic n = 0 does not
+      expect(categorize(pluralsFr, 1e-7), 'one');
+      expect(categorize(pluralsAr, 1e-7), 'other');
+    });
     test('testBretonRulesOne', () {
       // n%10==1 and n%100 not in {11,71,91}. Regression: 21/31/41 were
       // previously mis-categorized as "other" because [11,71,91] was read
@@ -393,6 +552,31 @@ void main() {
       expect(categorize(pluralsBr, 11), 'other');
       expect(categorize(pluralsBr, 71), 'other');
       expect(categorize(pluralsBr, 1000000), 'many');
+    });
+  });
+
+  group('end-to-end rule evaluation (French / Spanish)', () {
+    test('testFrenchRulesOne', () {
+      // one: i = 0,1, tested against i, so 0.5 and 1.5 are "one"
+      expect(categorize(pluralsFr, 0), 'one');
+      expect(categorize(pluralsFr, 0.5), 'one');
+      expect(categorize(pluralsFr, 1), 'one');
+      expect(categorize(pluralsFr, 1.5), 'one');
+    });
+    test('testFrenchRulesManyAndOther', () {
+      expect(categorize(pluralsFr, 2), 'other');
+      expect(categorize(pluralsFr, 2.5), 'other');
+      expect(categorize(pluralsFr, 1000000), 'many');
+      // e is 0 for plain numbers and 1500000 is not a multiple of 1000000
+      expect(categorize(pluralsFr, 1500000), 'other');
+    });
+    test('testSpanishRules', () {
+      expect(categorize(pluralsEs, 1), 'one');
+      // e is 0 for plain numbers, so 0.5 is not "many"
+      expect(categorize(pluralsEs, 0.5), 'other');
+      expect(categorize(pluralsEs, 2), 'other');
+      expect(categorize(pluralsEs, 2000000), 'many');
+      expect(categorize(pluralsEs, 1500000), 'other');
     });
   });
 

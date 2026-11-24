@@ -419,7 +419,7 @@ graph TD
 | **Internal** | |
 | `ilib_utils` | Stateless helpers: `normalizeLocale()`, `getJSONDataPaths()`, `isValidLocale()`, `getSupportedLocales()`. |
 | `locale_state` | Owner of the library-wide default locale (`currentLocale`), initialized from the platform locale. |
-| `plural_utils` | CLDR plural rule evaluation (`getPluralCategory()`). |
+| `plural_utils` | CLDR plural rule evaluation (`matchesPluralCategory()`/`getPluralCategory()`/`loadPlurals()`; 1:1 port of `PluralUtils.js`). |
 | `math_utils` | Rounding functions for number formatting. |
 | `logger` | `LogAdapter` interface and `Logger` implementation on `package:logging`. |
 | **Data** | |

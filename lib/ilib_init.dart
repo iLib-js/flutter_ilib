@@ -67,6 +67,34 @@ class ILibLoader extends ChangeNotifier {
   /// which depends on a (valid, loaded) locale.
   Map<String, dynamic>? getRootData() => _fileDataCache[_rootPath];
 
+  /// The value of [key] from the most specific bundled file of [locale] that
+  /// defines it, without merging the less specific files. Null when no loaded
+  /// file defines [key], or when [locale] has not been loaded.
+  ///
+  /// For data whose values must not be deep-merged, such as plural rule
+  /// trees: iLib's `IStringFmt._testChoice` likewise reads a single file
+  /// (`ilib.data["plurals_pt_PT"] || ilib.data["plurals_pt"]`).
+  ///
+  /// @nodoc
+  dynamic getMostSpecificLocaleValue(String locale, String key) {
+    final List<String> paths = getJSONDataPaths(normalizeLocale(locale));
+    for (final String path in paths.reversed) {
+      final Map<String, dynamic>? data = _fileDataCache[path];
+      if (data == null) {
+        if (_assetExists(path)) {
+          // a more specific file exists but is not loaded yet; falling back
+          // to a less specific file would silently use the wrong data
+          return null;
+        }
+        continue;
+      }
+      if (data.containsKey(key)) {
+        return data[key];
+      }
+    }
+    return null;
+  }
+
   Map<String, dynamic>? _mergeFromCache(String locale) {
     final List<String> paths = getJSONDataPaths(locale);
     Map<String, dynamic> merged = <String, dynamic>{};

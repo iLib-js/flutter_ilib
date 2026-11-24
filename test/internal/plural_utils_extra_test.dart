@@ -9,6 +9,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_ilib/flutter_ilib.dart';
 import 'package:flutter_ilib/internal/plural_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,7 +17,48 @@ Map<String, dynamic> _rules(String json) =>
     jsonDecode(json) as Map<String, dynamic>;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   debugPrint('Testing [plural_utils_extra_test.dart] file.');
+
+  // loadPlurals reads the most specific locale file that has plural rules,
+  // not the deep-merged locale data (JS `_testChoice` reads
+  // `plurals_pt_PT || plurals_pt`). pt-PT is the only bundled region file
+  // with its own rules: `one` is `i = 1 and v = 0`, while pt's is `i = 0..1`.
+  group('loadPlurals uses the most specific file (pt-PT)', () {
+    setUpAll(() async {
+      await ILibLoader.instance.loadJSON();
+      await ILibLoader.instance.loadILibLocaleData('pt-PT');
+      await ILibLoader.instance.loadILibLocaleData('pt-BR');
+    });
+
+    test('pt-PT one rule is not merged with pt', () {
+      final Map<String, dynamic> one =
+          loadPlurals('pt-PT')['one'] as Map<String, dynamic>;
+      expect(one.keys.toList(), <String>['and']);
+    });
+
+    test('pt-PT: 0 and 0.5 are other, 1 is one', () {
+      final Map<String, dynamic> rules = loadPlurals('pt-PT');
+      expect(getPluralCategory(rules, 0), 'other');
+      expect(getPluralCategory(rules, 0.5), 'other');
+      expect(getPluralCategory(rules, 1), 'one');
+      expect(getPluralCategory(rules, 1.5), 'other');
+      expect(getPluralCategory(rules, 2), 'other');
+    });
+
+    test('pt-BR keeps the pt rule: 0, 0.5 and 1.5 are one', () {
+      final Map<String, dynamic> rules = loadPlurals('pt-BR');
+      expect(getPluralCategory(rules, 0), 'one');
+      expect(getPluralCategory(rules, 0.5), 'one');
+      expect(getPluralCategory(rules, 1.5), 'one');
+      expect(getPluralCategory(rules, 2), 'other');
+    });
+
+    test('a locale that is not loaded falls back to the default rules', () {
+      // de.json exists but de-DE was never loaded, so its rules are unknown
+      expect(loadPlurals('de-DE'), same(pluralsDefault));
+    });
+  });
   // en: `one` = i == 1 and v == 0; everything else `other`.
   final Map<String, dynamic> en = _rules(
     '{"one":{"and":[{"eq":["i",1]},{"eq":["v",0]}]}}',
@@ -56,6 +98,13 @@ void main() {
     '{"many":{"or":[{"and":[{"eq":["e",0]},{"neq":["i",0]},'
     '{"eq":[{"mod":["i",1000000]},0]},{"eq":["v",0]}]},'
     '{"neq":["e",[0,5]]}]},"one":{"eq":["n",1]}}',
+  );
+
+  // fr (same tree as pt): `many` is keyed before `one`.
+  final Map<String, dynamic> fr = _rules(
+    '{"many":{"or":[{"and":[{"eq":["e",0]},{"neq":["i",0]},'
+    '{"eq":[{"mod":["i",1000000]},0]},{"eq":["v",0]}]},'
+    '{"neq":["e",[0,5]]}]},"one":{"eq":["i",[0,1]]}}',
   );
 
   // Expected plural categories per CLDR rules for each locale.
@@ -103,7 +152,7 @@ void main() {
       1: 'one',
       2: 'other',
       1000000: 'many',
-      1500000: 'many',
+      1500000: 'other',
       2000000: 'many',
     },
   };
@@ -133,11 +182,43 @@ void main() {
       expect(getPluralCategory(<String, dynamic>{}, 2), 'other');
     });
 
-    test('c/e exponent operand tracks base-10 magnitude', () {
-      // es `many` first branch needs e == 0, so a plain multiple of 1e6 with
-      // e computed != 0 must fall through to the neq(e,[0,5]) branch.
-      expect(getPluralCategory(es, 1500000), 'many'); // 1.5e6 -> e=6
-      expect(getPluralCategory(es, 3000000), 'many'); // 3e6   -> e=6
+    test('c/e exponent operand is 0 for plain numbers', () {
+      // es `many` needs e == 0 and i a multiple of 1e6 (or a compact e > 5,
+      // which a plain number never has).
+      expect(getPluralCategory(es, 3000000), 'many');
+      expect(getPluralCategory(es, 1500000), 'other');
+      expect(getPluralCategory(es, 0.5), 'other');
+    });
+
+    // fr/pt: the data lists `many` before `one`; CLDR order must still test
+    // `one` first, as JS `_testChoice` does on a `one#...|#...` template.
+    test('classes are tested in CLDR order, not JSON key order', () {
+      expect(fr.keys.toList(), <String>['many', 'one']);
+      expect(getPluralCategory(fr, 0.5), 'one');
+      expect(getPluralCategory(fr, 0.01), 'one');
+      expect(getPluralCategory(fr, 0), 'one');
+      expect(getPluralCategory(fr, 1), 'one');
+      expect(getPluralCategory(fr, 2), 'other');
+    });
+  });
+
+  group('matchesPluralCategory', () {
+    test('evaluates the named class rule only', () {
+      expect(matchesPluralCategory(fr, 'one', 0.5), true);
+      expect(matchesPluralCategory(fr, 'many', 0.5), false);
+      expect(matchesPluralCategory(fr, 'many', 1000000), true);
+      expect(matchesPluralCategory(fr, 'many', 1), false);
+      expect(matchesPluralCategory(fr, 'one', 2), false);
+    });
+
+    test('a class with no rule never matches', () {
+      expect(matchesPluralCategory(fr, 'few', 3), false);
+      expect(matchesPluralCategory(fr, 'other', 3), false);
+    });
+
+    test('empty rules falls back to English', () {
+      expect(matchesPluralCategory(<String, dynamic>{}, 'one', 1), true);
+      expect(matchesPluralCategory(<String, dynamic>{}, 'one', 0), false);
     });
   });
 
@@ -154,7 +235,7 @@ void main() {
 
     // notin against a range list mixing a [start,end] pair and a bare number.
     final Map<String, dynamic> notin = _rules(
-      '{"special":{"notin":[{"mod":["n",10]},[[0,1],5]]}}',
+      '{"many":{"notin":[{"mod":["n",10]},[[0,1],5]]}}',
     );
 
     final Map<num, String> inrangeExpected = <num, String>{
@@ -177,10 +258,10 @@ void main() {
     final Map<num, String> notinExpected = <num, String>{
       0: 'other', // mod 10 == 0, in [0,1] -> notin false
       1: 'other', // in [0,1]
-      2: 'special', // mod 10 == 2, not in {[0,1],5}
+      2: 'many', // mod 10 == 2, not in {[0,1],5}
       5: 'other', // equals bare 5
       10: 'other', // mod 10 == 0
-      23: 'special', // mod 10 == 3
+      23: 'many', // mod 10 == 3
     };
     for (final MapEntry<num, String> c in notinExpected.entries) {
       test('notin: ${c.key} => ${c.value}', () {
@@ -213,12 +294,12 @@ void main() {
 
     // `isnot` = scalar inequality.
     final Map<String, dynamic> isnotTree = _rules(
-      '{"special":{"isnot":["i",0]}}',
+      '{"many":{"isnot":["i",0]}}',
     );
     final Map<num, String> isnotExpected = <num, String>{
       0: 'other', // i == 0 -> isnot false
-      1: 'special',
-      5: 'special',
+      1: 'many',
+      5: 'many',
       0.5: 'other', // i == 0
     };
     for (final MapEntry<num, String> c in isnotExpected.entries) {
@@ -227,9 +308,9 @@ void main() {
       });
     }
 
-    // `within` tests an [operand, rangeList] pair with the same matcher as
-    // `inrange`'s pair form (`inrange` additionally accepts a bare range list
-    // as the whole rule). Nested [[start,end]] range list.
+    // `within` tests an [operand, rangeList] pair like `inrange`'s pair form,
+    // but as a continuous range (fractional values may match; `inrange` is
+    // integer-only). Nested [[start,end]] range list.
     final Map<String, dynamic> withinTree = _rules(
       '{"few":{"within":[{"mod":["n",100]},[[3,10]]]}}',
     );
@@ -291,14 +372,14 @@ void main() {
     // `neq` with a string operand: JS checks only the first two values as
     // the range 2..4 (asymmetric with `eq`), so 3 is in it and 6 is not.
     final Map<String, dynamic> neqTree = _rules(
-      '{"most":{"neq":["n",[2,4,6]]}}',
+      '{"many":{"neq":["n",[2,4,6]]}}',
     );
     final Map<num, String> neqExpected = <num, String>{
       2: 'other',
       4: 'other',
-      1: 'most',
+      1: 'many',
       3: 'other',
-      6: 'most',
+      6: 'many',
     };
     for (final MapEntry<num, String> c in neqExpected.entries) {
       test('neq set: ${c.key} => ${c.value}', () {
