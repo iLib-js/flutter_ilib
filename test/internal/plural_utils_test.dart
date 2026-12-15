@@ -1,5 +1,4 @@
-// 1:1 port of iLib js/test/root/testpluralutils.js (development, post-v15.0.0,
-// plus iLib PR #516).
+// 1:1 port of iLib js/test/root/testpluralutils.js (development, post-v15.0.0).
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -79,6 +78,15 @@ final Map<String, dynamic> pluralsLt = _j('''
   "many": {"neq": ["f", 0]},
   "one": {"and": [{"eq": [{"mod": ["n", 10]}, 1]},
     {"neq": [{"mod": ["n", 100]}, [11, 19]]}]}
+}''') as Map<String, dynamic>;
+
+// Scottish Gaelic: two-value sets (n = 1,11 and n = 2,12) as genplurals
+// writes them, each value as a one-value range
+final Map<String, dynamic> pluralsGd = _j('''
+{
+  "few": {"eq": ["n", [[3, 10], [13, 19]]]},
+  "one": {"eq": ["n", [[1, 1], [11, 11]]]},
+  "two": {"eq": ["n", [[2, 2], [12, 12]]]}
 }''') as Map<String, dynamic>;
 
 /// Return the CLDR plural category of a number for the given ruleset.
@@ -389,6 +397,68 @@ void main() {
       expect(fncs.eq(_j('["i", 1]'), 5), false);
       expect(fncs.neq(_j('["i", 1]'), 5), true);
     });
+    test('testNeqStringOperandWithNestedRange', () {
+      // e != 0..5 written with a nested range
+      expect(!fncs.neq(_j('["n", [[0, 5]]]'), fncs.calculateNumberDigits(3)),
+          isTrue);
+      expect(fncs.neq(_j('["n", [[0, 5]]]'), fncs.calculateNumberDigits(7)),
+          isTrue);
+      // a decimal is never in an integer range, so it is always "not in"
+      expect(fncs.neq(_j('["n", [[0, 5]]]'), fncs.calculateNumberDigits(2.5)),
+          isTrue);
+    });
+    test('testNeqStringOperandWithMixedList', () {
+      expect(!fncs.neq(_j('["n", [[3, 4], 9]]'), fncs.calculateNumberDigits(4)),
+          isTrue);
+      expect(!fncs.neq(_j('["n", [[3, 4], 9]]'), fncs.calculateNumberDigits(9)),
+          isTrue);
+      expect(fncs.neq(_j('["n", [[3, 4], 9]]'), fncs.calculateNumberDigits(5)),
+          isTrue);
+    });
+    test('testNeqStringOperandWithSet', () {
+      expect(
+          !fncs.neq(_j('["n", [11, 71, 91]]'), fncs.calculateNumberDigits(71)),
+          isTrue);
+      expect(
+          fncs.neq(_j('["n", [11, 71, 91]]'), fncs.calculateNumberDigits(12)),
+          isTrue);
+    });
+    test('testNeqStringOperandWithOneValueRanges', () {
+      // two-value set written as one-value ranges, e.g. n != 2,12
+      expect(
+          !fncs.neq(
+              _j('["n", [[2, 2], [12, 12]]]'), fncs.calculateNumberDigits(2)),
+          isTrue);
+      expect(
+          !fncs.neq(
+              _j('["n", [[2, 2], [12, 12]]]'), fncs.calculateNumberDigits(12)),
+          isTrue);
+      expect(
+          fncs.neq(
+              _j('["n", [[2, 2], [12, 12]]]'), fncs.calculateNumberDigits(5)),
+          isTrue);
+    });
+    test('testEqNeqAreOppositeForAllRangeShapes', () {
+      final List<dynamic> rules = _j('''
+      [
+        ["n", 3],
+        ["n", [2, 4]],
+        ["n", [[2, 4]]],
+        ["n", [[3, 4], 9]],
+        ["n", [11, 71, 91]],
+        ["n", [[2, 2], [12, 12]]],
+        [{"mod": ["n", 10]}, [2, 4]],
+        [{"mod": ["n", 100]}, [[11, 19]]]
+      ]''') as List<dynamic>;
+      const List<num> values = <num>[0, 2, 3, 4, 5, 9, 12, 14, 71, 2.5];
+      for (final dynamic rule in rules) {
+        for (final num value in values) {
+          final Map<String, num> ops = fncs.calculateNumberDigits(value);
+          expect(fncs.neq(rule, ops), !fncs.eq(rule, ops),
+              reason: '${jsonEncode(rule)} with $value');
+        }
+      }
+    });
   });
 
   group('end-to-end rule evaluation (English default)', () {
@@ -433,10 +503,18 @@ void main() {
 
   group('range list forms: sets, mixed and nested (Breton)', () {
     test('testMatchRangeContinuousTwoValueRange', () {
-      // exactly two numbers => continuous range 2..4
+      // exactly two numbers => range 2..4
       expect(fncs.matchRangeContinuous(3, _j('[2, 4]')), isTrue);
       expect(fncs.matchRangeContinuous(2, _j('[2, 4]')), isTrue);
       expect(!fncs.matchRangeContinuous(5, _j('[2, 4]')), isTrue);
+    });
+    test('testMatchRangeContinuousTwoValueSet', () {
+      // genplurals writes the two-value set {2,12} as one-value ranges, so
+      // values between 2 and 12 must NOT match
+      expect(fncs.matchRangeContinuous(2, _j('[[2, 2], [12, 12]]')), isTrue);
+      expect(fncs.matchRangeContinuous(12, _j('[[2, 2], [12, 12]]')), isTrue);
+      expect(!fncs.matchRangeContinuous(5, _j('[[2, 2], [12, 12]]')), isTrue);
+      expect(!fncs.matchRangeContinuous(2.5, _j('[[2, 2], [12, 12]]')), isTrue);
     });
     test('testMatchRangeContinuousThreeValueSet', () {
       // three numbers => set {11,71,91}; values between must NOT match
@@ -446,7 +524,7 @@ void main() {
       expect(!fncs.matchRangeContinuous(40, _j('[11, 71, 91]')), isTrue);
     });
     test('testMatchRangeContinuousNestedRanges', () {
-      // nested arrays are continuous ranges; union of [3..10] and [13..19]
+      // nested arrays are ranges; union of 3..10 and 13..19
       expect(fncs.matchRangeContinuous(5, _j('[[3, 10], [13, 19]]')), isTrue);
       expect(fncs.matchRangeContinuous(15, _j('[[3, 10], [13, 19]]')), isTrue);
       expect(!fncs.matchRangeContinuous(11, _j('[[3, 10], [13, 19]]')), isTrue);
@@ -524,6 +602,22 @@ void main() {
       // 2.5 % 10 is not in the integer range 2..9, and f != 0 makes it "many"
       expect(categorize(pluralsLt, 2.5), 'many');
       expect(categorize(pluralsLt, 3.5), 'many');
+    });
+    test('testScottishGaelicRules', () {
+      expect(categorize(pluralsGd, 1), 'one');
+      expect(categorize(pluralsGd, 11), 'one');
+      expect(categorize(pluralsGd, 2), 'two');
+      expect(categorize(pluralsGd, 12), 'two');
+      // 3..10 and 13..19 are ranges, not one/two
+      expect(categorize(pluralsGd, 3), 'few');
+      // interior values were "one" when "1,11" was misread as the range 1..11
+      expect(categorize(pluralsGd, 4), 'few');
+      expect(categorize(pluralsGd, 5), 'few');
+      expect(categorize(pluralsGd, 10), 'few');
+      expect(categorize(pluralsGd, 13), 'few');
+      expect(categorize(pluralsGd, 0), 'other');
+      expect(categorize(pluralsGd, 20), 'other');
+      expect(categorize(pluralsGd, 1.5), 'other');
     });
     test('testExponentialDecimalRules', () {
       // 1e-7 is 0.0000001: i = 0 so French "one" (i = 0,1) applies,

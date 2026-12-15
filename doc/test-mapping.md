@@ -213,7 +213,7 @@ Tests for `lib/internal/` helpers.
 | `test/internal/math_utils_test.dart` | `js/test/testutils.js` | Math utils tests extracted from the `math_utils` section |
 | `test/internal/utils_test.dart` | — | Internal pure-helper tests (`isValidLocale`, `getJSONDataPaths`, `normalizeLocale`) |
 | `test/internal/locale_state_test.dart` | — | Library-wide `currentLocale` state (get/set + normalization) |
-| `test/internal/plural_utils_test.dart` | `js/test/root/testpluralutils.js` | 1:1 port (iLib `development`, post-v15.0.0, plus iLib PR #516): `PluralFncs` primitives, operands (incl. compact `c`/`e` and exponential expansion), range-list forms, integer-only ranges, per-locale rules (ru/br/fr/es/ak/ar/lt), `loadPlurals` |
+| `test/internal/plural_utils_test.dart` | `js/test/root/testpluralutils.js` | 1:1 port (iLib `development`, post-v15.0.0): `PluralFncs` primitives, operands (incl. compact `c`/`e` and exponential expansion), range-list forms (incl. two-value sets as one-value ranges), integer-only ranges, `neq` = `!eq`, per-locale rules (ru/br/fr/es/ak/ar/lt/gd), `loadPlurals` |
 | `test/internal/plural_utils_extra_test.dart` | — | Dart-only: `getPluralCategory`/`matchesPluralCategory` over bundled-locale rule trees + synthetic operator trees (expected values checked against upstream `PluralUtils.js`) |
 
 ## Currency Tests

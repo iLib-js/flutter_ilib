@@ -257,21 +257,22 @@ class ILibDurationFmt {
 
   /// Whether the number [n] satisfies the choice [limit]: JS
   /// `IStringFmt._testChoice` for a numeric argument.
+  ///
+  /// Numeric limits compare the signed [n]; only the CLDR category limits use
+  /// the plural operands, which are absolute values.
   bool _testChoice(num n, String limit) {
-    final num value = plural_utils.fncs.calculateNumberDigits(n)['n']!;
-
     if (limit.startsWith('<=')) {
       final num? bound = num.tryParse(limit.substring(2));
-      return bound != null && value <= bound;
+      return bound != null && n <= bound;
     } else if (limit.startsWith('>=')) {
       final num? bound = num.tryParse(limit.substring(2));
-      return bound != null && value >= bound;
+      return bound != null && n >= bound;
     } else if (limit.startsWith('<')) {
       final num? bound = num.tryParse(limit.substring(1));
-      return bound != null && value < bound;
+      return bound != null && n < bound;
     } else if (limit.startsWith('>')) {
       final num? bound = num.tryParse(limit.substring(1));
-      return bound != null && value > bound;
+      return bound != null && n > bound;
     }
 
     switch (limit) {
@@ -288,10 +289,10 @@ class ILibDurationFmt {
         if (dash != -1) {
           final int? start = _parseInt(limit.substring(0, dash));
           final int? end = _parseInt(limit.substring(dash + 1));
-          return start != null && end != null && value >= start && value <= end;
+          return start != null && end != null && n >= start && n <= end;
         }
         final int? exact = _parseInt(limit);
-        return exact != null && value == exact;
+        return exact != null && n == exact;
     }
   }
 

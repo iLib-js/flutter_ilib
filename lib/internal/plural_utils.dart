@@ -1,8 +1,9 @@
 // CLDR plural-rule evaluation (`ilib.data.plurals`).
 //
 // Port of iLib `js/lib/PluralUtils.js` (development, post-v15.0.0: the module
-// extracted from IString.js plus its plural-rule evaluation fixes, and the
-// fallback-path CLDR fixes of iLib PR #516). The rule
+// extracted from IString.js plus its plural-rule evaluation fixes, the
+// fallback-path CLDR fixes, the two-value set encoding, and `neq` as the
+// negation of `eq`). The rule
 // tree is the parsed CLDR form used by iLib: each category maps to a boolean
 // expression over the CLDR plural operands, built from nested
 // `and`/`or`/`eq`/`neq`/`is`/`isnot`/`inrange`/`within`/`notin`/`mod` nodes.
@@ -117,10 +118,11 @@ dynamic _at(dynamic obj, int index) {
   return null;
 }
 
-/// JS `parseInt(str, 10)`: the leading integer of [str], or null.
+/// JS `parseInt(str, 10)`: the leading integer of [str] as a double (a JS
+/// number, so digits beyond 2^53 round as in JS), or null.
 num? _parseIntPrefix(String str) {
   final Match? m = RegExp(r'^[+-]?\d+').firstMatch(str.trim());
-  return m == null ? null : num.parse(m.group(0)!);
+  return m == null ? null : double.parse(m.group(0)!);
 }
 
 /// The rule primitives of iLib `PluralUtils._fncs`; use the [fncs] instance.
@@ -190,6 +192,11 @@ class PluralFncs {
   /// entries are ranges; top-level numbers are single values, except that a
   /// list of exactly two numbers is the range `lo..hi` (so `[2,4]` is 2..4
   /// while `[11,71,91]` is the set {11,71,91}).
+  ///
+  /// A two-value set such as Scottish Gaelic `n = 2,12` is written by iLib's
+  /// genplurals as one-value ranges `[[2,2],[12,12]]`, so it is not mistaken
+  /// for the range 2..12. Data generated before that change writes it as
+  /// `[2,12]` and is read as a range; regenerate the data to fix it.
   ///
   /// A CLDR range `a..b` is the set of integers from a to b, so a value with
   /// a fraction never falls within it unless [continuous] is true (only the
@@ -337,11 +344,11 @@ class PluralFncs {
   num? mod(dynamic rule, dynamic n) {
     final dynamic dividend = getValue(_at(rule, 0), n);
     final dynamic modulus = getValue(_at(rule, 1), n);
-    if (dividend is! num || modulus is! num) {
-      return double.nan;
-    }
     if (modulus == 0) {
       return 0;
+    }
+    if (dividend is! num || modulus is! num) {
+      return double.nan;
     }
     final num x = dividend.remainder(modulus);
     return x < 0 ? x + modulus : x;
@@ -396,34 +403,8 @@ class PluralFncs {
     return valueRight is bool ? valueRight : valueLeft == valueRight;
   }
 
+  /// CLDR `!=` is the negation of `=`, so neq is defined in terms of [eq].
   bool neq(dynamic rule, dynamic n) {
-    final dynamic left = _at(rule, 0);
-    final dynamic right = _at(rule, 1);
-    final dynamic valueLeft = getValue(left, n);
-    dynamic valueRight;
-
-    if (left is String) {
-      if (n is Map) {
-        valueRight = n[left];
-        if (right is num) {
-          valueRight = getValue(right, n);
-        } else if (_isObject(right)) {
-          final dynamic leftRange = _at(right, 0);
-          final dynamic rightRange = _at(right, 1);
-          if (leftRange is num && rightRange is num) {
-            // integer-only range, as in matchRangeContinuous
-            return !(valueLeft is num &&
-                valueLeft % 1 == 0 &&
-                valueLeft >= leftRange &&
-                valueLeft <= rightRange);
-          }
-        }
-      }
-    } else {
-      valueRight = firstPropRule(right) == 'inrange'
-          ? getValue(right, valueLeft)
-          : getValue(right, n);
-    }
-    return valueRight is bool ? !valueRight : valueLeft != valueRight;
+    return !eq(rule, n);
   }
 }

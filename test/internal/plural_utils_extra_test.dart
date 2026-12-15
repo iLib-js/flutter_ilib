@@ -331,8 +331,8 @@ void main() {
   // `eq`/`neq` with a list rhs that is NOT a flat [start, end] pair: a scalar
   // set (3+ elements) or a nested [[start, end], ...] range list. No bundled
   // locale emits these shapes. Expected values are those of upstream
-  // PluralUtils.js (run in node): `eq` treats a 3+ list as a set, while `neq`
-  // with a string operand reads the first two values as a range.
+  // PluralUtils.js (run in node): `eq` treats a 3+ list as a set, and `neq`
+  // is its negation.
   group('getPluralCategory eq/neq list rhs (synthetic trees)', () {
     // Scalar set of 3 values — length != 2, so not a flat range.
     final Map<String, dynamic> setTree = _rules(
@@ -369,8 +369,8 @@ void main() {
       });
     }
 
-    // `neq` with a string operand: JS checks only the first two values as
-    // the range 2..4 (asymmetric with `eq`), so 3 is in it and 6 is not.
+    // `neq` is the negation of `eq`, so the same set {2,4,6} is excluded and
+    // values between its members (3) are not.
     final Map<String, dynamic> neqTree = _rules(
       '{"many":{"neq":["n",[2,4,6]]}}',
     );
@@ -378,13 +378,34 @@ void main() {
       2: 'other',
       4: 'other',
       1: 'many',
-      3: 'other',
-      6: 'many',
+      3: 'many',
+      6: 'other',
     };
     for (final MapEntry<num, String> c in neqExpected.entries) {
       test('neq set: ${c.key} => ${c.value}', () {
         expect(getPluralCategory(neqTree, c.key), c.value);
       });
     }
+  });
+
+  // JS quirks kept for parity. Expected values are those of upstream
+  // PluralUtils.js (run in node).
+  group('PluralFncs JS parity', () {
+    test('fraction digits beyond 2^53 round as a JS number', () {
+      // JS parseInt yields a double, so the 17-digit fraction rounds to ...68
+      final Map<String, num> ops =
+          fncs.calculateNumberDigits(0.12345678901234569);
+      expect(ops['v'], 17);
+      expect(ops['f'], 12345678901234568);
+      expect(ops['t'], 12345678901234568);
+      expect(fncs.mod(<dynamic>['f', 10], ops), 8);
+    });
+    test('mod by zero is 0 even for a missing operand', () {
+      expect(fncs.mod(<dynamic>['x', 0], <String, num>{'n': 1}), 0);
+    });
+    test('mod of a missing operand is NaN', () {
+      expect(
+          fncs.mod(<dynamic>['x', 10], <String, num>{'n': 1})!.isNaN, isTrue);
+    });
   });
 }

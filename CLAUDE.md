@@ -12,11 +12,6 @@ point-in-time/public spots listed below).
 - **iLib JS source**: **v15.0.0** — all `lib/` Dart code and `test/` cases were converted
   from the iLib JS at this tag (`js/lib/` and `js/test/` of github.com/iLib-js/iLib;
   `git checkout v15.0.0`).
-  - **Exception**: `lib/internal/plural_utils.dart` (+ `test/internal/plural_utils_test.dart`)
-    tracks `js/lib/PluralUtils.js` / `js/test/root/testpluralutils.js` from iLib
-    `development` (post-v15.0.0; the module was split out of `IString.js` after the tag),
-    plus the fallback-path CLDR fixes of iLib PR #516 (`fix/plural-fallback-rules`,
-    synced before it merged — re-check against `development` once it lands).
 - **CLDR data**: **48.2** — the bundled `assets/locale/` JSON (144 locales) was generated from
   iLib v15.0.0, which incorporates CLDR 48.2.
 - When updating to a newer iLib/CLDR: bump the JS source and the generated locale data

@@ -110,7 +110,11 @@ Selection in `_formatChoice` mirrors the non-Intl path of JS
 limit wins**; an empty limit is the default when none applies. `_testChoice`
 handles `<=`/`>=`/`<`/`>` bounds, a CLDR class (`zero`…`many` →
 `matchesPluralCategory`, i.e. `getValue(ruleset[limit], operands)`), `other`
-(always true), a range `2-4`, or an exact integer.
+(always true), a range `2-4`, or an exact integer. The numeric limits (bounds,
+range, exact integer) compare the **signed** number, so `-1` matches `<0` but not
+`1`; only the CLDR class limits use the plural operands, which are absolute
+values (from the iLib branch `fix/formatchoice-negative-numbers`, not yet in
+`development`).
 
 Plural classes are never collapsed to a single category first: the template's
 own limit order decides, as in JS. The bundled data keys classes
@@ -128,8 +132,9 @@ plurals_{lang}`: deep-merging rule trees would give pt-PT's `one` both pt's
 `eq: i = 0..1` and its own `and: i = 1, v = 0`, and the first key would win.
 pt-PT is currently the only bundled region file with its own rules. `lib/internal/plural_utils.dart` is a 1:1 port of upstream
 `js/lib/PluralUtils.js` (iLib `development`, post-v15.0.0 — the module extracted
-from IString.js together with its rule-evaluation fixes — plus the fallback-path
-CLDR fixes of iLib PR #516); `PluralFncs` (the `fncs` instance) mirrors
+from IString.js together with its rule-evaluation fixes, the fallback-path CLDR
+fixes, the two-value set encoding and `neq` = `!eq`); `PluralFncs` (the `fncs`
+instance) mirrors
 `PluralUtils._fncs` (JS `is` → `isOp`):
 - `calculateNumberDigits` computes the CLDR operands `n, i, v, f, w, t, c, e` on
   the absolute value. `c`/`e` are the CLDR **compact** decimal exponent (`1.2c6`
@@ -142,18 +147,16 @@ CLDR fixes of iLib PR #516); `PluralFncs` (the `fncs` instance) mirrors
 - `matchRangeContinuous`: nested `[lo, hi]` entries are ranges; top-level numbers
   are a set, except exactly two numbers (`[2,4]`) form the range `lo..hi`. A CLDR
   range `a..b` is a set of **integers**, so a fractional value never matches it;
-  only `within` (CLDR's continuous range) passes `continuous: true`.
+  only `within` (CLDR's continuous range) passes `continuous: true`. A two-value
+  *set* (e.g. gd `n = 2,12`) is written by iLib's `genplurals.js` as one-value
+  ranges `[[2,2],[12,12]]`, so it is not read as the range 2..12; the bundled
+  da/fr/si rules (`0,1`) use this encoding. Their `ilib.data.plurals` was taken
+  from iLib `development` (`js/data/locale/*/plurals.json`); regenerating
+  `assets/locale/` from v15.0.0 reverts it to the old `[0,1]` form.
 - `eq` with a string operand and a list rhs tests the **named operand** (e.g.
   `{"eq":["i",[0,1]]}` checks `i` ∈ 0..1, so fr 1.5 is `one`).
+- `neq` is the negation of `eq` for every range shape.
 
-Remaining known differences of the JS fallback evaluator (kept for parity):
-- `neq` with a string operand and a list rhs reads only its first two values as a
-  range (`["n",[2,4,6]]` → `n` ∉ 2..4), asymmetric with `eq`.
-- A two-value list (`[2,4]`) is always read as a range, so a CLDR two-value *set*
-  (e.g. gd `n = 2,12`) is mis-evaluated; fixing it needs the data regenerated
-  (upstream `genplurals.js` follow-up, not yet synced).
-
-These only affect fractional or non-bundled shapes; durations use integers.
 Upstream tests are ported 1:1 in `test/internal/plural_utils_test.dart`; the
 Dart-only bundled-locale and synthetic-operator trees live in
 `test/internal/plural_utils_extra_test.dart`. The bundled `ilib.data.plurals` tree
