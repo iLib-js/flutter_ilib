@@ -113,8 +113,7 @@ handles `<=`/`>=`/`<`/`>` bounds, a CLDR class (`zero`…`many` →
 (always true), a range `2-4`, or an exact integer. The numeric limits (bounds,
 range, exact integer) compare the **signed** number, so `-1` matches `<0` but not
 `1`; only the CLDR class limits use the plural operands, which are absolute
-values (from the iLib branch `fix/formatchoice-negative-numbers`, not yet in
-`development`).
+values (as in iLib `development`).
 
 Plural classes are never collapsed to a single category first: the template's
 own limit order decides, as in JS. The bundled data keys classes

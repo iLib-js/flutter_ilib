@@ -12,6 +12,8 @@ point-in-time/public spots listed below).
 - **iLib JS source**: **v15.0.0** — all `lib/` Dart code and `test/` cases were converted
   from the iLib JS at this tag (`js/lib/` and `js/test/` of github.com/iLib-js/iLib;
   `git checkout v15.0.0`).
+  - **Exception**: plural logic and da/fr/si plural data follow iLib `development`
+    (post-v15.0.0) — see [doc/durationfmt-conversion-plan.md](doc/durationfmt-conversion-plan.md) › Step 2.
 - **CLDR data**: **48.2** — the bundled `assets/locale/` JSON (144 locales) was generated from
   iLib v15.0.0, which incorporates CLDR 48.2.
 - When updating to a newer iLib/CLDR: bump the JS source and the generated locale data
