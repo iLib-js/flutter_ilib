@@ -1,3 +1,8 @@
+## 2.0.1
+* Sync the internal plural-rule engine and plural data with iLib (post-v15.0.0): plural
+  categories now follow CLDR for fractional, large and negative values, and pt-PT uses its
+  own rules. `ILibDurationFmt` output for the bundled locales is unchanged.
+
 ## 2.0.0
 * The 2.0.0 pure-Dart rewrite of flutter_ilib.
 * Remove the `flutter_js` JavaScript interop entirely. flutter_ilib is now a pure-Dart

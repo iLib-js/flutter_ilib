@@ -1,4 +1,5 @@
-// Unit tests for getPluralCategory (lib/internal/plural_utils.dart).
+// Dart-only unit tests for getPluralCategory (lib/internal/plural_utils.dart);
+// the 1:1 port of js/test/root/testpluralutils.js is plural_utils_test.dart.
 //
 // Each rule tree below is the exact parsed CLDR form bundled in
 // assets/locale/{lang}.json (`ilib.data.plurals`). Locales chosen to cover
@@ -8,6 +9,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_ilib/flutter_ilib.dart';
 import 'package:flutter_ilib/internal/plural_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,7 +17,48 @@ Map<String, dynamic> _rules(String json) =>
     jsonDecode(json) as Map<String, dynamic>;
 
 void main() {
-  debugPrint('Testing [plural_test.dart] file.');
+  TestWidgetsFlutterBinding.ensureInitialized();
+  debugPrint('Testing [plural_utils_extra_test.dart] file.');
+
+  // loadPlurals reads the most specific locale file that has plural rules,
+  // not the deep-merged locale data (JS `_testChoice` reads
+  // `plurals_pt_PT || plurals_pt`). pt-PT is the only bundled region file
+  // with its own rules: `one` is `i = 1 and v = 0`, while pt's is `i = 0..1`.
+  group('loadPlurals uses the most specific file (pt-PT)', () {
+    setUpAll(() async {
+      await ILibLoader.instance.loadJSON();
+      await ILibLoader.instance.loadILibLocaleData('pt-PT');
+      await ILibLoader.instance.loadILibLocaleData('pt-BR');
+    });
+
+    test('pt-PT one rule is not merged with pt', () {
+      final Map<String, dynamic> one =
+          loadPlurals('pt-PT')['one'] as Map<String, dynamic>;
+      expect(one.keys.toList(), <String>['and']);
+    });
+
+    test('pt-PT: 0 and 0.5 are other, 1 is one', () {
+      final Map<String, dynamic> rules = loadPlurals('pt-PT');
+      expect(getPluralCategory(rules, 0), 'other');
+      expect(getPluralCategory(rules, 0.5), 'other');
+      expect(getPluralCategory(rules, 1), 'one');
+      expect(getPluralCategory(rules, 1.5), 'other');
+      expect(getPluralCategory(rules, 2), 'other');
+    });
+
+    test('pt-BR keeps the pt rule: 0, 0.5 and 1.5 are one', () {
+      final Map<String, dynamic> rules = loadPlurals('pt-BR');
+      expect(getPluralCategory(rules, 0), 'one');
+      expect(getPluralCategory(rules, 0.5), 'one');
+      expect(getPluralCategory(rules, 1.5), 'one');
+      expect(getPluralCategory(rules, 2), 'other');
+    });
+
+    test('a locale that is not loaded falls back to the default rules', () {
+      // de.json exists but de-DE was never loaded, so its rules are unknown
+      expect(loadPlurals('de-DE'), same(pluralsDefault));
+    });
+  });
   // en: `one` = i == 1 and v == 0; everything else `other`.
   final Map<String, dynamic> en = _rules(
     '{"one":{"and":[{"eq":["i",1]},{"eq":["v",0]}]}}',
@@ -57,29 +100,25 @@ void main() {
     '{"neq":["e",[0,5]]}]},"one":{"eq":["n",1]}}',
   );
 
+  // fr (same tree as pt): `many` is keyed before `one`.
+  final Map<String, dynamic> fr = _rules(
+    '{"many":{"or":[{"and":[{"eq":["e",0]},{"neq":["i",0]},'
+    '{"eq":[{"mod":["i",1000000]},0]},{"eq":["v",0]}]},'
+    '{"neq":["e",[0,5]]}]},"one":{"eq":["i",[0,1]]}}',
+  );
+
   // Expected plural categories per CLDR rules for each locale.
+  // The en/ru trees equal plural_utils_test.dart's `pluralsDefault`/
+  // `pluralsRu`; values already covered there are omitted here.
   final Map<String, Map<num, String>> expected = <String, Map<num, String>>{
     'en': <num, String>{
-      0: 'other',
-      1: 'one',
-      2: 'other',
       5: 'other',
       11: 'other',
-      1.5: 'other',
     },
     'ru': <num, String>{
       0: 'many',
-      1: 'one',
-      2: 'few',
-      3: 'few',
-      5: 'many',
       10: 'many',
-      11: 'many',
-      21: 'one',
-      22: 'few',
       25: 'many',
-      100: 'many',
-      101: 'one',
       1000000: 'many',
       0.5: 'other',
       2.0: 'few',
@@ -113,7 +152,7 @@ void main() {
       1: 'one',
       2: 'other',
       1000000: 'many',
-      1500000: 'many',
+      1500000: 'other',
       2000000: 'many',
     },
   };
@@ -143,11 +182,43 @@ void main() {
       expect(getPluralCategory(<String, dynamic>{}, 2), 'other');
     });
 
-    test('c/e exponent operand tracks base-10 magnitude', () {
-      // es `many` first branch needs e == 0, so a plain multiple of 1e6 with
-      // e computed != 0 must fall through to the neq(e,[0,5]) branch.
-      expect(getPluralCategory(es, 1500000), 'many'); // 1.5e6 -> e=6
-      expect(getPluralCategory(es, 3000000), 'many'); // 3e6   -> e=6
+    test('c/e exponent operand is 0 for plain numbers', () {
+      // es `many` needs e == 0 and i a multiple of 1e6 (or a compact e > 5,
+      // which a plain number never has).
+      expect(getPluralCategory(es, 3000000), 'many');
+      expect(getPluralCategory(es, 1500000), 'other');
+      expect(getPluralCategory(es, 0.5), 'other');
+    });
+
+    // fr/pt: the data lists `many` before `one`; CLDR order must still test
+    // `one` first, as JS `_testChoice` does on a `one#...|#...` template.
+    test('classes are tested in CLDR order, not JSON key order', () {
+      expect(fr.keys.toList(), <String>['many', 'one']);
+      expect(getPluralCategory(fr, 0.5), 'one');
+      expect(getPluralCategory(fr, 0.01), 'one');
+      expect(getPluralCategory(fr, 0), 'one');
+      expect(getPluralCategory(fr, 1), 'one');
+      expect(getPluralCategory(fr, 2), 'other');
+    });
+  });
+
+  group('matchesPluralCategory', () {
+    test('evaluates the named class rule only', () {
+      expect(matchesPluralCategory(fr, 'one', 0.5), true);
+      expect(matchesPluralCategory(fr, 'many', 0.5), false);
+      expect(matchesPluralCategory(fr, 'many', 1000000), true);
+      expect(matchesPluralCategory(fr, 'many', 1), false);
+      expect(matchesPluralCategory(fr, 'one', 2), false);
+    });
+
+    test('a class with no rule never matches', () {
+      expect(matchesPluralCategory(fr, 'few', 3), false);
+      expect(matchesPluralCategory(fr, 'other', 3), false);
+    });
+
+    test('empty rules falls back to English', () {
+      expect(matchesPluralCategory(<String, dynamic>{}, 'one', 1), true);
+      expect(matchesPluralCategory(<String, dynamic>{}, 'one', 0), false);
     });
   });
 
@@ -164,7 +235,7 @@ void main() {
 
     // notin against a range list mixing a [start,end] pair and a bare number.
     final Map<String, dynamic> notin = _rules(
-      '{"special":{"notin":[{"mod":["n",10]},[[0,1],5]]}}',
+      '{"many":{"notin":[{"mod":["n",10]},[[0,1],5]]}}',
     );
 
     final Map<num, String> inrangeExpected = <num, String>{
@@ -187,10 +258,10 @@ void main() {
     final Map<num, String> notinExpected = <num, String>{
       0: 'other', // mod 10 == 0, in [0,1] -> notin false
       1: 'other', // in [0,1]
-      2: 'special', // mod 10 == 2, not in {[0,1],5}
+      2: 'many', // mod 10 == 2, not in {[0,1],5}
       5: 'other', // equals bare 5
       10: 'other', // mod 10 == 0
-      23: 'special', // mod 10 == 3
+      23: 'many', // mod 10 == 3
     };
     for (final MapEntry<num, String> c in notinExpected.entries) {
       test('notin: ${c.key} => ${c.value}', () {
@@ -200,10 +271,9 @@ void main() {
   });
 
   // `is`/`isnot`/`within` are the legacy CLDR operators (`n is 1`,
-  // `n within 2..4`). No bundled iLib v14.22.0 locale emits them — the data
-  // uses `eq`/`neq`/`inrange` instead — but the engine ports them from
-  // IString.js so future/legacy data evaluates. These synthetic trees exercise
-  // the branches directly.
+  // `n within 2..4`). No bundled locale emits them — the data uses `eq`/`neq`
+  // instead — but the engine ports them from PluralUtils.js so future/legacy
+  // data evaluates. These synthetic trees exercise the branches directly.
   group('getPluralCategory is/isnot/within (synthetic trees)', () {
     // `is` = scalar equality (never a range), unlike `eq`.
     final Map<String, dynamic> isTree = _rules(
@@ -224,12 +294,12 @@ void main() {
 
     // `isnot` = scalar inequality.
     final Map<String, dynamic> isnotTree = _rules(
-      '{"special":{"isnot":["i",0]}}',
+      '{"many":{"isnot":["i",0]}}',
     );
     final Map<num, String> isnotExpected = <num, String>{
       0: 'other', // i == 0 -> isnot false
-      1: 'special',
-      5: 'special',
+      1: 'many',
+      5: 'many',
       0.5: 'other', // i == 0
     };
     for (final MapEntry<num, String> c in isnotExpected.entries) {
@@ -238,8 +308,9 @@ void main() {
       });
     }
 
-    // `within` shares the range matcher with `inrange` (identical in
-    // v14.22.0). Nested [[start,end]] range list.
+    // `within` tests an [operand, rangeList] pair like `inrange`'s pair form,
+    // but as a continuous range (fractional values may match; `inrange` is
+    // integer-only). Nested [[start,end]] range list.
     final Map<String, dynamic> withinTree = _rules(
       '{"few":{"within":[{"mod":["n",100]},[[3,10]]]}}',
     );
@@ -257,11 +328,11 @@ void main() {
     }
   });
 
-  // `eq`/`neq` with a list rhs that is NOT a flat [start, end] pair routes
-  // through the range matcher: a scalar set (3+ elements) or a nested
-  // [[start, end], ...] range list. No bundled v14.22.0 locale emits these
-  // shapes, but the engine delegates to `_matchRange` to mirror JS and guard
-  // against a cast crash on future data. Exercise both branches directly.
+  // `eq`/`neq` with a list rhs that is NOT a flat [start, end] pair: a scalar
+  // set (3+ elements) or a nested [[start, end], ...] range list. No bundled
+  // locale emits these shapes. Expected values are those of upstream
+  // PluralUtils.js (run in node): `eq` treats a 3+ list as a set, and `neq`
+  // is its negation.
   group('getPluralCategory eq/neq list rhs (synthetic trees)', () {
     // Scalar set of 3 values — length != 2, so not a flat range.
     final Map<String, dynamic> setTree = _rules(
@@ -298,20 +369,43 @@ void main() {
       });
     }
 
-    // `neq` = negation of the same set match.
+    // `neq` is the negation of `eq`, so the same set {2,4,6} is excluded and
+    // values between its members (3) are not.
     final Map<String, dynamic> neqTree = _rules(
-      '{"most":{"neq":["n",[2,4,6]]}}',
+      '{"many":{"neq":["n",[2,4,6]]}}',
     );
     final Map<num, String> neqExpected = <num, String>{
       2: 'other',
       4: 'other',
-      1: 'most',
-      3: 'most',
+      1: 'many',
+      3: 'many',
+      6: 'other',
     };
     for (final MapEntry<num, String> c in neqExpected.entries) {
       test('neq set: ${c.key} => ${c.value}', () {
         expect(getPluralCategory(neqTree, c.key), c.value);
       });
     }
+  });
+
+  // JS quirks kept for parity. Expected values are those of upstream
+  // PluralUtils.js (run in node).
+  group('PluralFncs JS parity', () {
+    test('fraction digits beyond 2^53 round as a JS number', () {
+      // JS parseInt yields a double, so the 17-digit fraction rounds to ...68
+      final Map<String, num> ops =
+          fncs.calculateNumberDigits(0.12345678901234569);
+      expect(ops['v'], 17);
+      expect(ops['f'], 12345678901234568);
+      expect(ops['t'], 12345678901234568);
+      expect(fncs.mod(<dynamic>['f', 10], ops), 8);
+    });
+    test('mod by zero is 0 even for a missing operand', () {
+      expect(fncs.mod(<dynamic>['x', 0], <String, num>{'n': 1}), 0);
+    });
+    test('mod of a missing operand is NaN', () {
+      expect(
+          fncs.mod(<dynamic>['x', 10], <String, num>{'n': 1})!.isNaN, isTrue);
+    });
   });
 }

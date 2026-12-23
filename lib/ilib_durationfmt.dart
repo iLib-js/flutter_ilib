@@ -53,9 +53,7 @@ class ILibDurationFmt {
     final Map<String, dynamic> sysres =
         (localeData?['ilib.data.sysres'] as Map<String, dynamic>?) ??
             <String, dynamic>{};
-    _pluralRules =
-        (localeData?['ilib.data.plurals'] as Map<String, dynamic>?) ??
-            <String, dynamic>{};
+    _pluralRules = plural_utils.loadPlurals(_locale);
 
     _components = _buildComponents(sysres, _length);
 
@@ -227,17 +225,18 @@ class ILibDurationFmt {
     return s;
   }
 
+  /// Pick the choice for [n] from [template] (`limit#string|...`) and replace
+  /// `{num}` with [numStr]: the non-Intl path of JS
+  /// `IStringFmt.formatChoice`. Limits are tested in template order with
+  /// [_testChoice] and the first applicable one wins; an empty limit is the
+  /// default when none applies.
   String _formatChoice(String template, num n, String numStr) {
     if (template.isEmpty) {
       return '';
     }
 
-    final String pluralCls = plural_utils.getPluralCategory(_pluralRules, n);
-    final List<String> choices = template.split('|');
     String defaultCase = '';
-    String? pluralMatch;
-
-    for (final String choice in choices) {
+    for (final String choice in template.split('|')) {
       final int hashIdx = choice.indexOf('#');
       if (hashIdx < 0) {
         continue;
@@ -245,41 +244,62 @@ class ILibDurationFmt {
       final String limit = choice.substring(0, hashIdx);
       final String str = choice.substring(hashIdx + 1);
 
-      if (limit.isEmpty || limit == 'other') {
+      if (limit.isEmpty) {
         defaultCase = str;
-        continue;
+      } else if (_testChoice(n, limit.split(',').first)) {
+        // A single argument is tested against the first comma-separated limit
+        // only, as in JS.
+        return str.replaceAll('{num}', numStr);
       }
-
-      // Check exact numeric match first
-      final num? exact = num.tryParse(limit);
-      if (exact != null) {
-        if (n == exact) {
-          return str.replaceAll('{num}', numStr);
-        }
-        continue;
-      }
-
-      // Range match (e.g. "2-4")
-      final int dashIdx = limit.indexOf('-');
-      if (dashIdx > 0) {
-        final int? start = int.tryParse(limit.substring(0, dashIdx));
-        final int? end = int.tryParse(limit.substring(dashIdx + 1));
-        if (start != null && end != null && n >= start && n <= end) {
-          return str.replaceAll('{num}', numStr);
-        }
-        continue;
-      }
-
-      // CLDR plural class match
-      if (limit == pluralCls) {
-        pluralMatch = str;
-      }
-    }
-
-    if (pluralMatch != null) {
-      return pluralMatch.replaceAll('{num}', numStr);
     }
     return defaultCase.replaceAll('{num}', numStr);
+  }
+
+  /// Whether the number [n] satisfies the choice [limit]: JS
+  /// `IStringFmt._testChoice` for a numeric argument.
+  ///
+  /// Numeric limits compare the signed [n]; only the CLDR category limits use
+  /// the plural operands, which are absolute values.
+  bool _testChoice(num n, String limit) {
+    if (limit.startsWith('<=')) {
+      final num? bound = num.tryParse(limit.substring(2));
+      return bound != null && n <= bound;
+    } else if (limit.startsWith('>=')) {
+      final num? bound = num.tryParse(limit.substring(2));
+      return bound != null && n >= bound;
+    } else if (limit.startsWith('<')) {
+      final num? bound = num.tryParse(limit.substring(1));
+      return bound != null && n < bound;
+    } else if (limit.startsWith('>')) {
+      final num? bound = num.tryParse(limit.substring(1));
+      return bound != null && n > bound;
+    }
+
+    switch (limit) {
+      case 'zero':
+      case 'one':
+      case 'two':
+      case 'few':
+      case 'many':
+        return plural_utils.matchesPluralCategory(_pluralRules, limit, n);
+      case 'other':
+        return true;
+      default:
+        final int dash = limit.indexOf('-');
+        if (dash != -1) {
+          final int? start = _parseInt(limit.substring(0, dash));
+          final int? end = _parseInt(limit.substring(dash + 1));
+          return start != null && end != null && n >= start && n <= end;
+        }
+        final int? exact = _parseInt(limit);
+        return exact != null && n == exact;
+    }
+  }
+
+  /// JS `parseInt(str, 10)`: the leading integer of [str], or null (NaN).
+  static int? _parseInt(String str) {
+    final Match? m = RegExp(r'^[+-]?\d+').firstMatch(str.trimLeft());
+    return m == null ? null : int.parse(m.group(0)!);
   }
 
   /// Format a duration according to this formatter's style/length.
